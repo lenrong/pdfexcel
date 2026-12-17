@@ -38,6 +38,7 @@
   .mstatus.err{color:var(--err)}
   .warn{color:var(--warn)}
   footer{max-width:1200px;margin:0 auto;padding:0 18px 28px;color:var(--muted);font-size:12px}
+  footer .cr{display:block;margin-top:6px;color:#1e3a8a;font-weight:600}
 </style>
 </head>
 <body>
@@ -63,16 +64,19 @@
     <h2>2. Laporan Realisasi per Bulan</h2>
     <div class="grid" id="monthGrid"></div>
     <div class="row" style="margin-top:14px">
-      <button class="btn primary" id="processAll" type="button" disabled>Proses &amp; Unduh Semua</button>
-      <span class="muted">Output: file realisasi yang sama + kolom AB “Sumber Dana”.</span>
+      <button class="btn primary" id="processAll" type="button" disabled>Proses &amp; Unduh Semua (1 Sheet Gabungan)</button>
+      <span class="muted">Output: <b>1 file Excel, 1 sheet "Laporan Tahunan"</b> — semua bulan digabung + kolom <b>AB Sumber Dana</b> + kolom <b>AC Bulan</b> (ringan, siap di-pivot).</span>
     </div>
+    <div id="allStatus" class="status"></div>
   </section>
 </main>
 
 <footer>
   Pencocokan: <b>Perangkat Daerah/OPD</b> + <b>Sub Kegiatan</b> + <b>Akun/Rekening Belanja</b>.
   Jika satu kombinasi memiliki lebih dari satu sumber dana, nilainya digabung dengan “; ”.
-  Baris yang tidak ditemukan ditandai <b>TIDAK DITEMUKAN</b> (merah).
+  Baris yang tidak ditemukan ditandai <b>TIDAK DITEMUKAN</b>.
+  Tombol <b>Proses &amp; Unduh Semua</b> menggabungkan seluruh bulan ke <b>1 sheet</b> — ringan &amp; sederhana.
+  <span class="cr">© Lenrong Ganteng</span>
 </footer>
 
 <script>
@@ -81,6 +85,7 @@
 
   const MONTHS = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
   const TARGET_COL = 28; // AB
+  const BULAN_COL  = 29; // AC
 
   const monthFiles = new Array(12).fill(null);
   let SD_INDEX = null;
@@ -102,14 +107,16 @@
     return String(v).trim();
   }
 
-  function colLetter(n){
-    let s = '';
-    while (n > 0){
-      const m = (n - 1) % 26;
-      s = String.fromCharCode(65 + m) + s;
-      n = Math.floor((n - 1) / 26);
+  function simplifyValue(v){
+    if (v == null) return '';
+    if (typeof v === 'object'){
+      if (Array.isArray(v.richText)) return v.richText.map(x => x.text).join('');
+      if ('result' in v) return simplifyValue(v.result);
+      if ('text' in v) return String(v.text);
+      if (v instanceof Date) return v;
+      return '';
     }
-    return s;
+    return v;
   }
 
   function decodeRef(ref){
@@ -124,12 +131,8 @@
     const out = [];
     try {
       const raw = ws._merges;
-      if (raw && typeof raw === 'object'){
-        for (const k in raw) out.push(k);
-      }
-      if (!out.length && ws.model && Array.isArray(ws.model.merges)){
-        for (const x of ws.model.merges) out.push(x);
-      }
+      if (raw && typeof raw === 'object'){ for (const k in raw) out.push(k); }
+      if (!out.length && ws.model && Array.isArray(ws.model.merges)){ for (const x of ws.model.merges) out.push(x); }
     } catch(e){}
     return out;
   }
@@ -151,15 +154,11 @@
     return map;
   }
 
-  // baca nilai sel; jika sel adalah bagian merge, ambil nilai sel master
   function cv(ws, r, c, mm){
     let rr = r, cc = c;
     if (mm){
       const m = mm.get(r + ',' + c);
-      if (m){
-        const p = m.split(',');
-        rr = +p[0]; cc = +p[1];
-      }
+      if (m){ const p = m.split(','); rr = +p[0]; cc = +p[1]; }
     }
     return ws.getCell(rr, cc).value;
   }
@@ -195,9 +194,7 @@
       try { row = ws.getRow(r); } catch(e){ continue; }
       const cc = Math.min(Math.max((row.cellCount || 0), (ws.columnCount || 0), 10), 80);
       const vals = [];
-      for (let c = 1; c <= cc; c++){
-        vals.push(norm(toStr(cv(ws, r, c, mm))));
-      }
+      for (let c = 1; c <= cc; c++) vals.push(norm(toStr(cv(ws, r, c, mm))));
 
       const found = {};
       let score = 0;
@@ -246,13 +243,13 @@
     let rows = 0;
 
     for (let r = hdr.row + 1; r <= ws.rowCount; r++){
-      const kOpd = opdCol      ? toStr(cv(ws, r, opdCol, mm))        : '';
-      const nOpd = c.namaOpd   ? toStr(cv(ws, r, c.namaOpd, mm))     : '';
-      const kSub = c.kodeSubKeg? toStr(cv(ws, r, c.kodeSubKeg, mm))  : '';
-      const nSub = c.namaSubKeg? toStr(cv(ws, r, c.namaSubKeg, mm))  : '';
-      const kAk  = c.kodeAkun  ? toStr(cv(ws, r, c.kodeAkun, mm))    : '';
-      const nAk  = c.namaAkun  ? toStr(cv(ws, r, c.namaAkun, mm))    : '';
-      const sd   = c.sumberDana? toStr(cv(ws, r, c.sumberDana, mm))  : '';
+      const kOpd = opdCol       ? toStr(cv(ws, r, opdCol, mm))        : '';
+      const nOpd = c.namaOpd    ? toStr(cv(ws, r, c.namaOpd, mm))     : '';
+      const kSub = c.kodeSubKeg ? toStr(cv(ws, r, c.kodeSubKeg, mm))  : '';
+      const nSub = c.namaSubKeg ? toStr(cv(ws, r, c.namaSubKeg, mm))  : '';
+      const kAk  = c.kodeAkun   ? toStr(cv(ws, r, c.kodeAkun, mm))    : '';
+      const nAk  = c.namaAkun   ? toStr(cv(ws, r, c.namaAkun, mm))    : '';
+      const sd   = c.sumberDana ? toStr(cv(ws, r, c.sumberDana, mm))  : '';
 
       if (!sd) continue;
       rows++;
@@ -262,11 +259,18 @@
     }
 
     if (!rows) throw new Error('Tidak ada baris data sumber dana yang terbaca.');
-
     return { byCode, byName, rows, hdr };
   }
 
-  /* ================= PROSES REALISASI ================= */
+  /* ================= CARI SUMBER DANA ================= */
+  function lookupSumberDana(index, kOpd, nOpd, kSub, nSub, kAk, nAk){
+    let set = null;
+    if (kOpd && kSub && kAk) set = index.byCode.get(keyCode(kOpd, kSub, kAk)) || null;
+    if (!set && nOpd && nSub && nAk) set = index.byName.get(keyName(nOpd, nSub, nAk)) || null;
+    return set;
+  }
+
+  /* ================= PROSES SATU BULAN (FILE INDIVIDUAL) ================= */
   async function processFile(file, index){
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await file.arrayBuffer());
@@ -276,10 +280,7 @@
 
     wb.worksheets.forEach(ws => {
       let mm, hdr;
-      try {
-        mm = buildMergeMap(ws);
-        hdr = detectHeader(ws, mm);
-      } catch(e){ return; }
+      try { mm = buildMergeMap(ws); hdr = detectHeader(ws, mm); } catch(e){ return; }
       if (!hdr) return;
 
       const c = hdr.cols;
@@ -288,7 +289,6 @@
 
       sheets++;
 
-      // Header kolom AB
       const headCell = ws.getCell(hdr.row, TARGET_COL);
       const oldHead = toStr(headCell.value);
       if (oldHead !== '' && oldHead !== 'Sumber Dana'){
@@ -296,11 +296,7 @@
       }
       headCell.value = 'Sumber Dana';
       copyStyle(ws.getCell(hdr.row, TARGET_COL - 1), headCell);
-
-      try {
-        const col = ws.getColumn(TARGET_COL);
-        if (!col.width) col.width = 30;
-      } catch(e){}
+      try { const col = ws.getColumn(TARGET_COL); if (!col.width) col.width = 30; } catch(e){}
 
       for (let r = hdr.row + 1; r <= ws.rowCount; r++){
         const kOpd = opdCol       ? toStr(cv(ws, r, opdCol, mm))        : '';
@@ -310,16 +306,11 @@
         const kAk  = c.kodeAkun   ? toStr(cv(ws, r, c.kodeAkun, mm))    : '';
         const nAk  = c.namaAkun   ? toStr(cv(ws, r, c.namaAkun, mm))    : '';
 
-        const hasSub  = (kSub !== '' || nSub !== '');
-        const hasAkun = (kAk !== ''  || nAk !== '');
-
-        // lewati baris total/subtotal yang tidak punya sub kegiatan atau akun
+        const hasSub = (kSub !== '' || nSub !== '');
+        const hasAkun = (kAk !== '' || nAk !== '');
         if (!hasSub || !hasAkun) continue;
 
-        let set = null;
-        if (kOpd && kSub && kAk) set = index.byCode.get(keyCode(kOpd, kSub, kAk)) || null;
-        if (!set && nOpd && nSub && nAk) set = index.byName.get(keyName(nOpd, nSub, nAk)) || null;
-
+        const set = lookupSumberDana(index, kOpd, nOpd, kSub, nSub, kAk, nAk);
         const cell = ws.getCell(r, TARGET_COL);
         copyStyle(ws.getCell(r, TARGET_COL - 1), cell);
 
@@ -330,18 +321,159 @@
           if (list.length > 1) ambiguous++;
         } else {
           cell.value = 'TIDAK DITEMUKAN';
-          try {
-            cell.font = Object.assign({}, cell.font || {}, { color: { argb: 'FFFF0000' } });
-          } catch(e){}
+          try { cell.font = Object.assign({}, cell.font || {}, { color: { argb: 'FFFF0000' } }); } catch(e){}
           unmatched++;
         }
       }
     });
 
     if (!sheets) throw new Error('Tidak ada sheet yang dikenali sebagai laporan realisasi.');
-
     const buf = await wb.xlsx.writeBuffer();
     return { buf, matched, unmatched, ambiguous, sheets, warnings };
+  }
+
+  /* ================= PROSES GABUNGAN (1 SHEET "Laporan Tahunan") ================= */
+  async function processAllCombined(){
+    if (!SD_INDEX) return;
+    const months = [];
+    for (let i = 0; i < 12; i++) if (monthFiles[i]) months.push(i);
+    if (!months.length) return;
+
+    const allStatus = document.getElementById('allStatus');
+    allStatus.className = 'status';
+    allStatus.textContent = 'Memproses ' + months.length + ' file menjadi 1 sheet...';
+
+    for (let i = 0; i < 12; i++){
+      const b = grid.querySelector('button[data-process="' + i + '"]');
+      if (b) b.disabled = true;
+    }
+
+    const combined = new ExcelJS.Workbook();
+    const outWs = combined.addWorksheet('Laporan Tahunan');
+    let outRow = 1;
+    let headerWritten = false;
+    let totalMatched = 0, totalUnmatched = 0;
+    const warnings = [];
+
+    for (const i of months){
+      const file = monthFiles[i];
+      const st = grid.querySelector('[data-status="' + i + '"]');
+      st.className = 'mstatus';
+      st.textContent = 'Menggabungkan...';
+
+      try {
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(await file.arrayBuffer());
+
+        const detected = [];
+        for (const ws of wb.worksheets){
+          try {
+            const mm = buildMergeMap(ws);
+            const hdr = detectHeader(ws, mm);
+            if (hdr) detected.push({ ws, hdr, mm });
+          } catch(e){}
+        }
+
+        if (!detected.length){
+          warnings.push(MONTHS[i] + ': tidak ada sheet dikenali');
+          st.className = 'mstatus err';
+          st.textContent = 'Sheet tidak dikenali';
+          continue;
+        }
+
+        let monthMatched = 0, monthUnmatched = 0;
+
+        for (const det of detected){
+          const { ws, hdr, mm } = det;
+          const c = hdr.cols;
+          const opdCol = c.kodeOpd || c.kodeUnit || null;
+          const srcColCount = ws.columnCount || 0;
+
+          // tulis header sekali
+          if (!headerWritten){
+            const maxCol = Math.max(srcColCount, TARGET_COL, BULAN_COL);
+            for (let col = 1; col <= maxCol; col++){
+              let val = (col <= srcColCount) ? simplifyValue(cv(ws, hdr.row, col, mm)) : '';
+              if (col === TARGET_COL) val = 'Sumber Dana';
+              if (col === BULAN_COL)  val = 'Bulan';
+              if (val !== '' && val != null) outWs.getCell(outRow, col).value = val;
+              outWs.getCell(outRow, col).font = { bold: true };
+            }
+            try {
+              outWs.getColumn(TARGET_COL).width = 30;
+              outWs.getColumn(BULAN_COL).width  = 12;
+            } catch(e){}
+            headerWritten = true;
+            outRow++;
+          }
+
+          // tulis data
+          for (let r = hdr.row + 1; r <= ws.rowCount; r++){
+            const kSub = c.kodeSubKeg ? toStr(cv(ws, r, c.kodeSubKeg, mm)) : '';
+            const nSub = c.namaSubKeg ? toStr(cv(ws, r, c.namaSubKeg, mm)) : '';
+            const kAk  = c.kodeAkun   ? toStr(cv(ws, r, c.kodeAkun, mm))   : '';
+            const nAk  = c.namaAkun   ? toStr(cv(ws, r, c.namaAkun, mm))   : '';
+
+            const hasSub  = (kSub !== '' || nSub !== '');
+            const hasAkun = (kAk !== ''  || nAk !== '');
+            if (!hasSub || !hasAkun) continue;
+
+            // salin nilai sel asli (tanpa merge/gaya) -> ringan
+            for (let col = 1; col <= srcColCount; col++){
+              const v = simplifyValue(cv(ws, r, col, mm));
+              if (v !== '' && v != null) outWs.getCell(outRow, col).value = v;
+            }
+
+            const kOpd = opdCol ? toStr(cv(ws, r, opdCol, mm)) : '';
+            const nOpd = c.namaOpd ? toStr(cv(ws, r, c.namaOpd, mm)) : '';
+
+            const set = lookupSumberDana(SD_INDEX, kOpd, nOpd, kSub, nSub, kAk, nAk);
+            const sdCell = outWs.getCell(outRow, TARGET_COL);
+            if (set && set.size){
+              sdCell.value = Array.from(set).join('; ');
+              monthMatched++;
+            } else {
+              sdCell.value = 'TIDAK DITEMUKAN';
+              sdCell.font = { color: { argb: 'FFFF0000' } };
+              monthUnmatched++;
+            }
+
+            // kolom AC = Bulan
+            outWs.getCell(outRow, BULAN_COL).value = MONTHS[i];
+
+            outRow++;
+          }
+        }
+
+        totalMatched += monthMatched;
+        totalUnmatched += monthUnmatched;
+
+        st.className = 'mstatus ok';
+        st.innerHTML = 'Tergabung. Cocok: <b>' + monthMatched + '</b>, tidak ditemukan: <b>' + monthUnmatched + '</b>';
+      } catch (err){
+        warnings.push(MONTHS[i] + ': ' + err.message);
+        st.className = 'mstatus err';
+        st.textContent = 'Gagal: ' + err.message;
+      }
+    }
+
+    try {
+      const buf = await combined.xlsx.writeBuffer();
+      const d = new Date();
+      const dateStr = d.getFullYear() + String(d.getMonth()+1).padStart(2,'0') + String(d.getDate()).padStart(2,'0');
+      download(buf, 'Laporan_Tahunan_Gabungan_' + dateStr + '.xlsx');
+
+      allStatus.className = 'status ok';
+      allStatus.innerHTML =
+        'Selesai. <b>' + months.length + '</b> bulan digabung ke <b>1 sheet</b>. ' +
+        'Total cocok: <b>' + totalMatched + '</b>, tidak ditemukan: <b>' + totalUnmatched + '</b>.' +
+        (warnings.length ? '<br><span class="warn">' + warnings.join('; ') + '</span>' : '');
+    } catch (err){
+      allStatus.className = 'status err';
+      allStatus.textContent = 'Gagal menyimpan: ' + err.message;
+    }
+
+    refreshButtons();
   }
 
   /* ================= DOWNLOAD ================= */
@@ -363,16 +495,8 @@
   const sdStatus  = document.getElementById('sdStatus');
   const grid      = document.getElementById('monthGrid');
   const processAllBtn = document.getElementById('processAll');
+  const allStatus = document.getElementById('allStatus');
 
-  const LABELS = {
-    kodeOpd:'Kode OPD', kodeUnit:'Kode Unit', namaOpd:'Nama OPD',
-    kodeSubKeg:'Kode Sub Kegiatan', namaSubKeg:'Nama Sub Kegiatan',
-    kodeAkun:'Kode Akun', namaAkun:'Nama Akun',
-    sumberDana:'Sumber Dana', jumlah:'Jumlah'
-  };
-  function labelOf(k){ return LABELS[k] || k; }
-
-  // Buat 12 kartu bulan
   MONTHS.forEach((m, i) => {
     const card = document.createElement('div');
     card.className = 'month';
@@ -393,7 +517,6 @@
     processAllBtn.disabled = !(SD_INDEX && monthFiles.some(f => !!f));
   }
 
-  /* ---- Upload Rekap Sumber Dana ---- */
   sdInput.addEventListener('change', async () => {
     const f = sdInput.files && sdInput.files[0];
     if (!f) return;
@@ -405,17 +528,13 @@
     sdName.textContent = f.name;
     sdStatus.className = 'status';
     sdStatus.textContent = 'Membaca Rekap Sumber Dana...';
+    allStatus.textContent = '';
 
     try {
       const idx = await buildIndex(f);
       SD_INDEX = idx;
-      const detected = Object.keys(idx.hdr.cols)
-        .map(k => labelOf(k) + '=' + colLetter(idx.hdr.cols[k]))
-        .join(', ');
       sdStatus.className = 'status ok';
-      sdStatus.innerHTML =
-        'Berhasil: <b>' + idx.rows.toLocaleString('id-ID') + '</b> baris sumber dana terbaca.' +
-        '<br>Kolom terdeteksi: ' + detected + '.';
+      sdStatus.innerHTML = 'Berhasil: <b>' + idx.rows.toLocaleString('id-ID') + '</b> baris sumber dana terbaca.';
     } catch (err){
       SD_INDEX = null;
       sdStatus.className = 'status err';
@@ -424,7 +543,6 @@
     refreshButtons();
   });
 
-  /* ---- Upload file realisasi per bulan ---- */
   grid.querySelectorAll('input[type=file]').forEach(inp => {
     inp.addEventListener('change', () => {
       const i = +inp.dataset.month;
@@ -444,7 +562,6 @@
     });
   });
 
-  /* ---- Proses satu bulan ---- */
   async function processMonth(i){
     const btn = grid.querySelector('button[data-process="' + i + '"]');
     const st  = grid.querySelector('[data-status="' + i + '"]');
@@ -462,8 +579,7 @@
       download(res.buf, outName);
 
       st.className = 'mstatus ok';
-      st.innerHTML =
-        'Selesai. Cocok: <b>' + res.matched + '</b>, tidak ditemukan: <b>' + res.unmatched + '</b>' +
+      st.innerHTML = 'Selesai. Cocok: <b>' + res.matched + '</b>, tidak ditemukan: <b>' + res.unmatched + '</b>' +
         (res.ambiguous ? ', multi sumber dana: <b>' + res.ambiguous + '</b>' : '') +
         (res.warnings.length ? '<br><span class="warn">' + res.warnings.join(' ') + '</span>' : '');
     } catch (err){
@@ -481,16 +597,9 @@
     });
   });
 
-  /* ---- Proses semua ---- */
   processAllBtn.addEventListener('click', async () => {
     processAllBtn.disabled = true;
-    for (let i = 0; i < 12; i++){
-      if (monthFiles[i]){
-        await processMonth(i);
-        await new Promise(r => setTimeout(r, 350));
-      }
-    }
-    refreshButtons();
+    await processAllCombined();
   });
 
   refreshButtons();
